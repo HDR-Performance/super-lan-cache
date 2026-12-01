@@ -6,6 +6,9 @@ import {randomUUID} from 'node:crypto';
 import {parseKey,parseLog,parseStreamLog,digest} from './model.mjs';
 const pause=()=>new Promise(r=>setTimeout(r,1));
 const LOG_INGEST_BYTES=256*1024;
+// Native asynchronous realpath is unavailable in some Windows development
+// sandboxes. Keep the same canonical-path checks through the synchronous API.
+const realpath=process.platform==='win32'?async file=>fs.realpathSync(file):file=>fsp.realpath(file);
 async function readKey(handle,hash){for(const size of [4096,65536]){const b=Buffer.alloc(size);const {bytesRead}=await handle.read(b,0,size,0);const info=parseKey(b.subarray(0,bytesRead),hash);if(info||bytesRead<size)return info;}return null;}
 export class Store{
  constructor(data,cache,logs){
@@ -37,7 +40,17 @@ export class Store{
   if(!this.db.prepare('SELECT 1 ok FROM inventory_items LIMIT 1').get()&&this.db.prepare('SELECT files FROM inventory_totals WHERE id=1').get().files){
    this.db.exec('INSERT INTO inventory_items SELECT item_id,COUNT(*),SUM(size) FROM files GROUP BY item_id');
   }
+  const previousResize=this.db.prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='files_total_resize'").get()?.sql;
+  // Repair any aggregate affected by the old simultaneous resize/regroup bug.
+  if(previousResize?.includes('WHEN OLD.item_id=NEW.item_id')){
+   this.db.exec(`BEGIN;
+    UPDATE inventory_totals SET files=(SELECT COUNT(*) FROM files),bytes=(SELECT COALESCE(SUM(size),0) FROM files) WHERE id=1;
+    DELETE FROM inventory_items;
+    INSERT INTO inventory_items SELECT item_id,COUNT(*),SUM(size) FROM files GROUP BY item_id;
+    COMMIT;`);
+  }
   this.db.exec(`
+   DROP TRIGGER IF EXISTS files_total_resize;
    CREATE TRIGGER IF NOT EXISTS files_total_insert AFTER INSERT ON files BEGIN
     UPDATE inventory_totals SET files=files+1,bytes=bytes+NEW.size WHERE id=1;
     INSERT INTO inventory_items VALUES(NEW.item_id,1,NEW.size) ON CONFLICT(item_id) DO UPDATE SET files=files+1,bytes=bytes+NEW.size;
@@ -47,9 +60,9 @@ export class Store{
     UPDATE inventory_items SET files=MAX(0,files-1),bytes=MAX(0,bytes-OLD.size) WHERE item_id=OLD.item_id;
     DELETE FROM inventory_items WHERE item_id=OLD.item_id AND files=0;
    END;
-   CREATE TRIGGER IF NOT EXISTS files_total_resize AFTER UPDATE OF size ON files WHEN OLD.item_id=NEW.item_id AND OLD.size<>NEW.size BEGIN
+   CREATE TRIGGER IF NOT EXISTS files_total_resize AFTER UPDATE OF size ON files WHEN OLD.size<>NEW.size BEGIN
     UPDATE inventory_totals SET bytes=MAX(0,bytes+NEW.size-OLD.size) WHERE id=1;
-    UPDATE inventory_items SET bytes=MAX(0,bytes+NEW.size-OLD.size) WHERE item_id=NEW.item_id;
+    UPDATE inventory_items SET bytes=MAX(0,bytes+NEW.size-OLD.size) WHERE item_id=NEW.item_id AND OLD.item_id=NEW.item_id;
    END;
    CREATE TRIGGER IF NOT EXISTS files_total_move AFTER UPDATE OF item_id ON files WHEN OLD.item_id<>NEW.item_id BEGIN
     UPDATE inventory_items SET files=MAX(0,files-1),bytes=MAX(0,bytes-OLD.size) WHERE item_id=OLD.item_id;
@@ -80,7 +93,7 @@ export class Store{
   if(this.scanning||this.mutating)throw Error('An index or cleanup job is already running');this.scanning=true;const job=this.job('index');const generation=randomUUID();
   this.scanState={state:'running',startedAt:Date.now(),files:0,bytes:0,skipped:0,errors:0};
   try{
-   const root=await fsp.realpath(this.cache);if(root!==this.cache)throw Error('Cache root must be a real directory, not a symlink');
+   const root=await realpath(this.cache);if(root!==this.cache)throw Error('Cache root must be a real directory, not a symlink');
    const stack=[this.cache];let batch=[];
    const flush=()=>{this.db.exec('BEGIN');try{for(const r of batch){this.item(r.info.item);this.putFile.run(r.hash,r.relative,r.info.item.id,r.size,r.mtime,r.inode,r.info.key,generation);}this.db.exec('COMMIT');batch=[];}catch(e){this.db.exec('ROLLBACK');throw e;}};
    while(stack.length&&!this.closed){
@@ -240,7 +253,7 @@ export class Store{
     let cursor=0;for(;;){const batch=this.cleanupBatch(plan,cursor);if(!batch.length)break;cursor=batch.at(-1)._cursor;
      for(const file of batch){
       const target=path.resolve(this.cache,file.relative);if(!target.startsWith(this.cache+path.sep)||!/^([a-f0-9]{2}[\\/]){2}[a-f0-9]{32}$/.test(file.relative))throw Error('Unsafe cached file path');
-      if(await fsp.realpath(path.dirname(target))!==path.dirname(target))throw Error('Symlink in cached file path');
+      if(await realpath(path.dirname(target))!==path.dirname(target))throw Error('Symlink in cached file path');
       const current=this.db.prepare('SELECT * FROM files WHERE hash=?').get(file.hash);if(!current||current.key!==file.key||current.mtime!==file.mtime){details.skipped++;continue;}
       const protectedRefs=this.db.prepare('SELECT r.version_id FROM manifest_refs r JOIN manifests m ON m.id=r.version_id WHERE r.hash=? AND m.retained=1').all(file.hash);
       if(protectedRefs.some(r=>plan.mode!=='versions'||!plan.ids.includes(r.version_id))){details.skipped++;continue;}

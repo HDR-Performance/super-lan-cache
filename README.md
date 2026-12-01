@@ -45,7 +45,7 @@ Steam name refresh downloads the public `regix1/lancache-pics` mapping. It does 
 
 ## Update an existing Super Lan-Cache installation
 
-The 0.1.5 update keeps the existing cache format, library database, settings and optional password. It adds a second `lancache-dns` container to the same app; that container starts with built-in DNS disabled.
+The 0.1.6 update keeps the existing cache format, library database, settings and optional password. It adds a second `lancache-dns` container to the same app; that container starts with built-in DNS disabled.
 
 - **TrueNAS:** save the current app YAML and snapshot the manager dataset. Download the new release YAML, copy in the same server IP, cache allowance and existing cache/log/manager dataset paths, then replace the YAML in the existing app's **Edit** screen. Keep the same app name and storage paths. See the [exact upgrade checklist](docs/TRUENAS.md#upgrade-an-existing-super-lan-cache-app).
 - **Docker Compose:** from the same project directory, preserve `.env` and the existing volumes, update `compose.yaml`, then run `docker compose pull && docker compose up -d`. Do not change the Compose project name or volume mappings.
@@ -82,9 +82,15 @@ Setup codes contain a unique read-only credential, not a shared default password
 
 Bearer endpoints: `/api/integrations/v1/identity`, `/status`, `/services`. Identity advertises `apiVersion: 1`, product `lancache`, stable `instanceId`, and `status.read` / `services.read`. Status contains engine health, ISO sample time, content IP addresses, and management URL. Services contains a catalog revision and typed exact/wildcard domains.
 
+## Pause caching
+
+Open **Settings → Bypass game cache**. With bypass on, new HTTP downloads routed through Super Lan-Cache stream from the publisher without reading or filling the disk cache. This works with built-in DNS, Super Pi Hole, and other resolvers. Speed depends on the publisher, your connection, and the NAS. The switch preserves existing files under the usual retention policy, and already-running transfers can finish under the prior mode. Turn it off to serve and fill the cache again. The choice survives container restarts.
+
 ## Development and verification
 
 Requires Node 24. No npm dependencies are required. Run `npm run check` and `npm test`. Running without `GUI_MANAGED=true` provides a local interface with engine control and deletion disabled.
+
+`npm test` creates its temporary fixtures inside `.local/` so tests also work in restricted Windows environments. `npm run bench` measures a synthetic one-million-row inventory, library queries, live-session aggregation, removal previews and local HTTP APIs. Set `BENCH_ROWS` to change the fixture size (up to five million rows). `npm run bench:files` scans and removes 1,000 small fixture files with a simulated engine controller, verifying that shared references and changed files survive. Reports are saved under `.local/`; both benchmarks create isolated fixtures and never open production cache mounts. Local timings measure management functions, not LAN download throughput or NAS disk performance.
 
 Validation covers cache-key/header parsing, history restart deduplication, inventory reconciliation, protected/shared references, verified deletion, tampered paths and files, authentication/CSRF, pairing schemas/revocation, built-in DNS configuration and rule rendering, settings rollback, and active-download guards. TrueNAS validation additionally exercises real DNS answers on an isolated high port, NGINX MISS/HIT transfers, indexing, deletion/refetch, saved settings across redeploy, and browser settings controls.
 

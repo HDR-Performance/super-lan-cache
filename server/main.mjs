@@ -99,6 +99,12 @@ export function createApp(options={}){
     if(route==='/api/settings/apply'){
      const job=store.job('Engine settings',{revision:b.revision});try{const state=await engine.apply(b.values,b.revision);store.progress(job,'complete',{revision:state.revision,values:state.values});return json(res,200,state);}catch(e){store.progress(job,'failed',{error:e.message});throw e;}
     }
+    if(route==='/api/settings/cache-bypass'){
+     if(store.mutating)throw Error('Wait for cache cleanup to finish');
+     const result=await engine.setCacheBypass(b.enabled,b.revision);
+     audit('Cache bypass',{enabled:result.cacheBypass,revision:result.revision});
+     return json(res,200,result);
+    }
     if(route==='/api/metadata/steam'){if(store.jobs().some(j=>j.type==='Steam metadata'&&j.state==='running'))throw Error('Metadata refresh already running');void store.refreshSteam().catch(()=>{});return json(res,202,{ok:true});}
     if(route==='/api/integration'){
      if(typeof b.enabled!=='boolean')throw Error('Enabled must be true or false');integration.enabled=b.enabled;let token;
@@ -143,7 +149,7 @@ export function createApp(options={}){
  server.requestTimeout=30000;server.headersTimeout=10000;server.keepAliveTimeout=5000;
  const timers=[];
  function startWorkers(){timers.push(setInterval(()=>void store.ingest(),250),setInterval(()=>void store.ingestStream(),1000),setInterval(()=>void metrics(),2000),setInterval(()=>{if(!engine.busy&&store.shouldAutoScan(telemetry.engine)){store.inventoryDirty=false;void store.scan();}},10000),setInterval(()=>{for(const[k,v]of sessions)if(v.expires<Date.now())sessions.delete(k);for(const[k,v]of limits)if(v.until<Date.now())limits.delete(k);},60000));void store.ingestStream();void metrics();if(store.shouldStartupScan())void store.scan();}
- async function stop(){timers.forEach(clearInterval);for(const res of streams)res.end();store.closed=true;while(store.scanning||store.logBusy)await new Promise(r=>setTimeout(r,20));await new Promise(r=>server.close(r));store.close();}
+ async function stop(){timers.forEach(clearInterval);for(const res of streams)res.end();store.closed=true;while(store.scanning||store.logBusy||store.streamLogBusy||store.mutating||metricsBusy)await new Promise(r=>setTimeout(r,20));await new Promise(r=>server.close(r));store.close();}
  return {server,store,engine,startWorkers,stop};
 }
 if(process.argv[1]===fileURLToPath(import.meta.url)){
