@@ -1,28 +1,23 @@
-# Super Lan-Cache 0.1.5
+# Super Lan-Cache 0.1.6
 
-This testing update adds an optional built-in DNS service so a standalone installation can work after one router DHCP DNS change.
+This maintenance update fixes inventory totals, shutdown races and built-in DNS error handling. Existing cache files, saved settings, optional passwords and Super Pi Hole pairing are retained when the existing storage mounts are preserved.
 
-Version 0.1.5 supersedes 0.1.4 and corrects the downloadable checksum manifest so all five release assets verify by their downloaded filenames.
+- Resident totals stay accurate when a cached file changes size and content group together. On the first startup from the affected older build, the manager repairs stored totals from its SQLite inventory; it does not walk or delete the cache files for this repair.
+- Shutdown waits for an in-progress HTTPS log import, cleanup and telemetry refresh before closing the database.
+- Built-in DNS serializes configuration changes, waits for startup during shutdown, reports malformed configuration visibly and recovers when valid configuration is restored. Port-conflict and error states keep a current heartbeat instead of appearing as an unavailable sidecar after 30 seconds.
+- Invalid DNS configuration revisions are rejected. Built-in DNS remains optional and defaults to disabled; leave it disabled when Super Pi Hole or another resolver owns port 53.
+- The regression suite now uses current HTTPS timestamps and workspace-local fixtures, with Windows-compatible canonical path validation.
+- Repeatable management and file-function benchmarks are available through `npm run bench` and `npm run bench:files`. They use isolated local fixtures and do not touch configured production storage.
+- **Settings → Bypass game cache** streams new HTTP game downloads from their publishers without reading or filling the cache. It takes effect through a graceful NGINX reload, persists across restarts, and leaves stored files available when caching resumes. Clients keep using their existing DNS configuration.
 
-Existing 0.1.x users can update the same TrueNAS app while retaining their cache, logs and manager datasets. The release installer adds the bundled `lancache-dns` sidecar, which starts disabled, and the documented upgrade checklist preserves all existing mounts and settings. Fresh installations use the attached digest-pinned `super-lan-cache-truenas.yaml` and open without a password.
+The release workflow runs the regression tests, fixture indexing/deletion, a complete container build and an isolated Docker smoke test. Container validation covers real HTTP MISS/HIT transfers, bypass for full and range requests, reuse of the cache after resuming, inventory, NGINX settings and restart persistence, verified cache deletion/refetch, and real dnsmasq exact/wildcard routing and independent forwarding over UDP and TCP. DNS test containers use a private CI network and do not bind the host's DNS port.
 
-- Built-in dnsmasq runs as a bundled sidecar and starts disabled. The web interface controls its listen address, independent upstream resolvers, and enabled cache services.
-- The sidecar uses the same exact and wildcard service routes as the Super Pi Hole integration. It reports starting, running, stopped, stale, configuration-error, and port-conflict states without stopping another resolver.
-- Super Pi Hole, Pi-hole, AdGuard Home, and other DNS servers remain supported. Leave built-in DNS off when another service owns port 53; caching, management, exports, and pairing continue to work independently.
-- A review dialog is required before enabling or disabling DNS, and the interface shows the exact router DHCP address only after the service is running.
-- Download activity is grouped into sessions by client and content, with a 10-second delivery rate, cache-hit share, request totals, and expandable request detail.
-- Encrypted HTTPS pass-through is shown separately with client, service hostname, completed bytes, aggregate delivery rate, connection count, and an explicit `Not cached` state.
-- Client IP addresses can be given friendly local names without changing DNS or cache identity.
-- Services & DNS includes a read-only guided connection check for engine health, client resolver responses, selected cache routes, origin DNS, and recent traffic.
-- Existing-cache inventory, depot metadata, measured resident content, reviewed cleanup, and persistent engine settings remain available.
-- Cleanup previews remain compact for very large selections and no longer stop at 100,000 files. Confirmed removals stream verified files in batches, report progress, and keep the cache engine recovery checks.
-- Resident byte and file totals are maintained incrementally, avoiding repeated multi-million-row totals during normal dashboard updates on large caches.
-- Large cache indexing is recovered after an interrupted restart, deferred while downloads are active, and scheduled only after verified idle time. Buffered access-log ingestion keeps the API responsive during high request volume.
-- Settings report the CPU and memory exposed by the container so TrueNAS resource limits and NGINX worker/index-memory settings are easier to assess.
-- No password on fresh installs; optional password controls in Settings preserve existing protected installations.
-- Optional setup-code pairing with Super Pi Hole, with service presets and reviewed DNS changes. Each app works independently.
-- TrueNAS 25.10 x86-64 installer with a Web UI portal and a shared manager dataset for the cache and DNS sidecar. Reuse existing cache/log paths and add manager storage; see docs/TRUENAS.md.
+## Upgrade an existing installation
 
-Release gates exercise the complete container, real HTTP MISS/HIT transfers and file indexing, alongside the unit/integration suite. Production predecessor validation used an existing multi-terabyte cache and real Steam transfers. A partial inventory is not a complete game/version catalog, and HTTPS content remains uncached.
+Download the attached `super-lan-cache-truenas.yaml`, retain the existing app name, server IP, cache/log/manager paths and settings, then apply it through the existing app's Edit screen. Both services must use the image digest from this release. The first startup may take longer while inventory totals are repaired. See the [in-place upgrade checklist](https://github.com/HDR-Performance/super-lan-cache/blob/main/docs/TRUENAS.md#upgrade-an-existing-super-lan-cache-app).
 
-This is a testing prerelease. Back up existing app definitions and snapshot persistent settings before upgrading. No Community catalog acceptance is implied.
+## Fresh install
+
+Create the three datasets, set the LAN IP and storage paths in the attached YAML, then install it through TrueNAS Install via YAML. Open the app's Web UI; a fresh installation has no password. Choose built-in DNS, your existing resolver, or optional Super Pi Hole pairing under Services & DNS. See the [fresh-install guide](https://github.com/HDR-Performance/super-lan-cache/blob/main/docs/TRUENAS.md#fresh-truenas-install).
+
+The installer pins the tested immutable container digest. `SHA256SUMS.txt` verifies the installer, image-digest file and both icon assets by their downloaded filenames. This is a testing prerelease for TrueNAS 25.10 x86-64 and Docker Compose. Local benchmarks do not establish NAS disk or 10 Gb/s network throughput. No Community catalog acceptance is claimed.

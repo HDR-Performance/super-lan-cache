@@ -27,6 +27,7 @@ jobs:
         with:
           node-version: '24'
       - run: npm run check && npm test
+      - run: npm run bench:files
       - run: docker build -t super-lan-cache:ci .
       - run: docker compose -f deploy/truenas.yaml config --quiet
       - run: node deploy/smoke.mjs super-lan-cache:ci
